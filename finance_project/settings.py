@@ -13,7 +13,7 @@ DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() == "true"
 RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
 
 if RENDER_HOST:
-    ALLOWED_HOSTS = [RENDER_HOST]
+    ALLOWED_HOSTS = [RENDER_HOST, ".onrender.com"]
     CSRF_TRUSTED_ORIGINS = [f"https://{RENDER_HOST}"]
 else:
     # Local / non-Render: allow env overrides, but enforce https:// or http:// on CSRF
@@ -108,7 +108,8 @@ else:
 AUTH_PASSWORD_VALIDATORS = []
 STORAGES = {
     "staticfiles": {
-        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+        # Non-manifest storage avoids runtime 500s if a static file hash drifts
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
     },
 }
 LANGUAGE_CODE = "en-us"

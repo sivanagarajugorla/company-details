@@ -1,1 +1,1 @@
-web: gunicorn finance_project.wsgi:application
+web: gunicorn finance_project.wsgi:application --bind 0.0.0.0:$PORT
