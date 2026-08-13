@@ -7,13 +7,30 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "development-only-secret-key")
 DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() == "true"
 
-# Comma-separated hosts from env, or allow all for free demos
-_allowed = os.getenv("DJANGO_ALLOWED_HOSTS", "*").strip()
-ALLOWED_HOSTS = [h.strip() for h in _allowed.split(",") if h.strip()]
+# Host / CSRF settings
+# Render sets RENDER_EXTERNAL_HOSTNAME automatically (hostname only, no scheme).
+# CSRF_TRUSTED_ORIGINS must use full origins: https://...
+RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
 
-# CSRF trusted origins for HTTPS hosts (Render, etc.)
-_csrf = os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").strip()
-CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf.split(",") if o.strip()]
+if RENDER_HOST:
+    ALLOWED_HOSTS = [RENDER_HOST]
+    CSRF_TRUSTED_ORIGINS = [f"https://{RENDER_HOST}"]
+else:
+    # Local / non-Render: allow env overrides, but enforce https:// or http:// on CSRF
+    _allowed = os.getenv("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").strip()
+    ALLOWED_HOSTS = [h.strip() for h in _allowed.split(",") if h.strip()] or [
+        "localhost",
+        "127.0.0.1",
+    ]
+
+    _csrf = os.getenv("DJANGO_CSRF_TRUSTED_ORIGINS", "").strip()
+    CSRF_TRUSTED_ORIGINS = []
+    for origin in (o.strip() for o in _csrf.split(",") if o.strip()):
+        if origin.startswith(("http://", "https://")):
+            CSRF_TRUSTED_ORIGINS.append(origin)
+        else:
+            # Hostname-only values (common Render mistake) get https://
+            CSRF_TRUSTED_ORIGINS.append(f"https://{origin.lstrip('.')}")
 
 # ---------------------------------------------------------------------------
 # Database
