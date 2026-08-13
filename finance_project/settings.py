@@ -4,6 +4,21 @@ from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def _load_dotenv(path):
+    """Read KEY=VALUE lines from .env so local runs need no manual env setup."""
+    if not path.exists():
+        return
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+_load_dotenv(BASE_DIR / ".env")
+
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "development-only-secret-key")
 DEBUG = os.getenv("DJANGO_DEBUG", "True").lower() == "true"
 
@@ -35,9 +50,12 @@ else:
 # ---------------------------------------------------------------------------
 # Database
 # ---------------------------------------------------------------------------
-# If DB_HOST is set → MySQL (free cloud MySQL or Render-compatible host).
-# If not set → SQLite (works on Render free tier with no MySQL install).
-USE_MYSQL = bool(os.getenv("DB_HOST"))
+# Local machines run MySQL by default. Render cannot reach a laptop's MySQL,
+# so it only uses MySQL when given a publicly reachable DB_HOST.
+if RENDER_HOST:
+    USE_MYSQL = bool(os.getenv("DB_HOST"))
+else:
+    USE_MYSQL = os.getenv("USE_SQLITE", "false").strip().lower() not in ("true", "1", "yes")
 # ---------------------------------------------------------------------------
 
 INSTALLED_APPS = [
@@ -81,16 +99,21 @@ TEMPLATES = [
 WSGI_APPLICATION = "finance_project.wsgi.application"
 
 if USE_MYSQL:
-    import pymysql
+    try:
+        import pymysql
 
-    pymysql.install_as_MySQLdb()
+        pymysql.install_as_MySQLdb()
+    except ImportError:
+        # mysqlclient is installed instead; Django uses it directly.
+        pass
+
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.mysql",
-            "NAME": os.getenv("DB_NAME", "finance_db"),
+            "NAME": os.getenv("DB_NAME", "financ_db"),
             "USER": os.getenv("DB_USER", "root"),
             "PASSWORD": os.getenv("DB_PASSWORD", ""),
-            "HOST": os.getenv("DB_HOST"),
+            "HOST": os.getenv("DB_HOST", "localhost"),
             "PORT": os.getenv("DB_PORT", "3306"),
             "OPTIONS": {
                 "charset": "utf8mb4",

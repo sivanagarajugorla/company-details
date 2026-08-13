@@ -88,6 +88,9 @@ SAMPLE_ROWS = [
 
 
 def load_sample(apps, schema_editor):
+    # Demo rows exist only for the SQLite deploy; never touch a real MySQL database.
+    if schema_editor.connection.vendor != "sqlite":
+        return
     Company = apps.get_model("companies", "Company")
     if Company.objects.exists():
         return
@@ -95,6 +98,8 @@ def load_sample(apps, schema_editor):
 
 
 def unload_sample(apps, schema_editor):
+    if schema_editor.connection.vendor != "sqlite":
+        return
     Company = apps.get_model("companies", "Company")
     tickers = {row["ticker"] for row in SAMPLE_ROWS}
     Company.objects.filter(ticker__in=tickers).delete()

@@ -1,78 +1,100 @@
-import pandas as pd
+from decimal import Decimal, InvalidOperation
 
+import pandas as pd
 from django.core.management.base import BaseCommand
+
 from companies.models import Company
 
 
+COLUMN_MAP = {
+    "DocName": ("docname", 150),
+    "DocID": ("docid", 100),
+    "OrgID": ("orgid", 100),
+    "Ticker": ("ticker", 200),
+    "FYEDate": ("fyedate", 50),
+    "TableName": ("tablename", 150),
+    "PageNo": ("pageno", 50),
+    "LastItem": ("lastitem", 50),
+    "Currency": ("currency", 20),
+    "EndDate": ("enddate", 50),
+    "Sno": ("sno", 50),
+    "NoteNo": ("noteno", 50),
+    "Particulars": ("particulars", None),
+}
+
+
+def clean_text(value, max_length):
+    if value is None or pd.isna(value):
+        return ""
+    if isinstance(value, pd.Timestamp):
+        text = value.strftime("%Y-%m-%d")
+    elif isinstance(value, float) and value.is_integer():
+        text = str(int(value))
+    else:
+        text = str(value).strip()
+    return text[:max_length] if max_length else text
+
+
+def clean_amount(value):
+    try:
+        if pd.isna(value):
+            return Decimal("0.00")
+        return Decimal(str(value)).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError, TypeError):
+        return Decimal("0.00")
+
+
 class Command(BaseCommand):
-    help = "Import company data from Excel into the database"
+    help = "Import company financial rows from an Excel workbook into the database"
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "excel_file",
+            nargs="?",
+            default="companies/company.xlsx",
+            help="Path to the .xlsx file to import",
+        )
+        parser.add_argument(
+            "--replace",
+            action="store_true",
+            help="Delete existing rows for each ticker in the file before importing",
+        )
 
     def handle(self, *args, **options):
-
-        excel_file = "companies/company.xlsx"
+        excel_file = options["excel_file"]
 
         try:
-            df = pd.read_excel(
-                excel_file,
-                engine="openpyxl"
+            df = pd.read_excel(excel_file, engine="openpyxl").dropna(how="all")
+        except FileNotFoundError:
+            self.stderr.write(self.style.ERROR(f"File not found: {excel_file}"))
+            return
+        except Exception as exc:
+            self.stderr.write(self.style.ERROR(f"Could not read {excel_file}: {exc}"))
+            return
+
+        missing = [column for column in COLUMN_MAP if column not in df.columns]
+        if missing:
+            self.stderr.write(
+                self.style.ERROR(f"Missing expected columns: {', '.join(missing)}")
             )
+            return
 
-            # Remove completely empty rows
-            df = df.dropna(how="all")
+        if options["replace"]:
+            tickers = {clean_text(t, 200) for t in df["Ticker"]}
+            deleted, _ = Company.objects.filter(ticker__in=tickers).delete()
+            self.stdout.write(f"Removed {deleted} existing rows for {len(tickers)} ticker(s)")
 
-            # Replace NaN values
-            df = df.fillna(0)
+        records = []
+        for _, row in df.iterrows():
+            fields = {
+                field: clean_text(row.get(column), limit)
+                for column, (field, limit) in COLUMN_MAP.items()
+            }
+            fields["amount"] = clean_amount(row.get("Amount"))
+            records.append(Company(**fields))
 
-            imported = 0
-            updated = 0
+        Company.objects.bulk_create(records, batch_size=500)
 
-            for _, row in df.iterrows():
-
-                ticker = str(row["ticker"]).strip()
-
-                company, created = Company.objects.update_or_create(
-                    ticker=ticker,
-                    defaults={
-                        "name": row["name"],
-                        "industry": row["industry"],
-                        "website": row.get("website", ""),
-                        "bse_code": row.get("bse_code", ""),
-                        "nse_code": row.get("nse_code", ""),
-
-                        "current_price": row["current_price"],
-                        "price_change": row.get("price_change", 0),
-                        "high_price": row.get("high_price", 0),
-                        "low_price": row.get("low_price", 0),
-
-                        "pe_ratio": row["pe_ratio"],
-                        "market_cap": row["market_cap"],
-                        "book_value": row.get("book_value", 0),
-                        "face_value": row.get("face_value", 0),
-                        "dividend_yield": row["dividend_yield"],
-                        "roce": row["roce"],
-                        "roe": row.get("roe", 0),
-
-                        "quarterly_profit": row["quarterly_profit"],
-                        "profit_change": row["profit_change"],
-                        "quarterly_sales": row["quarterly_sales"],
-                        "sales_change": row["sales_change"],
-                    },
-                )
-
-                if created:
-                    imported += 1
-                else:
-                    updated += 1
-
-            self.stdout.write(
-                self.style.SUCCESS(
-                    f"Import completed! New: {imported}, Updated: {updated}"
-                )
-            )
-
-        except Exception as e:
-            self.stdout.write(
-                self.style.ERROR(
-                    f"Import failed: {e}"
-                )
-            )
+        self.stdout.write(
+            self.style.SUCCESS(f"Import completed! Rows added: {len(records)}")
+        )
